@@ -74,6 +74,7 @@ async function Staff({ searchParams }: { searchParams: Promise<Search> }) {
     if (o.status === "cancelled") continue;
     const d = perDay.get(o.order_date) ?? { counted: 0, waiting: 0, mine: 0 };
     if (o.taken_by === "owner") d.mine += 1;
+    else if (o.taken_by === "website") { /* website orders aren't hers */ }
     else if (PAID_STATUSES.has(o.status)) d.counted += 1;
     else if (o.status === "new") d.waiting += 1;
     perDay.set(o.order_date, d);
@@ -83,7 +84,7 @@ async function Staff({ searchParams }: { searchParams: Promise<Search> }) {
   // per day: her paid orders grouped by what was in them ("Mirror", or "Mirror + Wiper" for a combo)
   const dayProducts = new Map<string, Map<string, number>>();
   for (const o of orders) {
-    if (o.taken_by === "owner" || !PAID_STATUSES.has(o.status)) continue;
+    if (o.taken_by !== "staff" || !PAID_STATUSES.has(o.status)) continue;
     const ids = [...new Set((o.items ?? []).map((i) => i.product_id))];
     const label = ids.map((id) => productName.get(id) ?? "Product").sort().join(" + ") || "Order";
     const m = dayProducts.get(o.order_date) ?? new Map<string, number>();
@@ -149,5 +150,5 @@ async function Staff({ searchParams }: { searchParams: Promise<Search> }) {
   // secret part of the staff's read-only link (undefined until DATABASE-UPDATE-14 is run, "" when switched off)
   const linkToken = kv.staff_link_token as string | undefined;
 
-  return <StaffView weeks={out} today={today} shownWeeks={weeks} business={business} pay={pay} linkToken={linkToken} />;
+  return <StaffView weeks={out} today={today} shownWeeks={weeks} business={business} pay={pay} linkToken={linkToken} payInfo={{ qr: kv.staff_pay_qr ?? "", upi: kv.staff_upi_id ?? "" }} />;
 }

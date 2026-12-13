@@ -185,3 +185,28 @@ export async function changeStaffLink(mode: "new" | "off"): Promise<Result & { t
     ? { ok: true, message: "New link made. The old link no longer works.", token }
     : { ok: true, message: "Staff link switched off" };
 }
+
+const payInfoSchema = z.object({
+  qr: z.url().max(500).nullable().optional(),
+  upi: z
+    .string()
+    .trim()
+    .max(80)
+    .regex(/^$|^[\w.-]{2,}@[\w.-]{2,}$/, "UPI ID looks like name@bank")
+    .optional(),
+});
+
+/** Saves the staff's payment QR image and / or UPI ID (shown on the Staff page when paying). */
+export async function saveStaffPayInfo(input: z.input<typeof payInfoSchema>): Promise<Result> {
+  const supabase = await requireUser();
+  const parsed = payInfoSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Check the details" };
+  const rows: { key: string; value: string }[] = [];
+  if (parsed.data.qr !== undefined) rows.push({ key: "staff_pay_qr", value: parsed.data.qr ?? "" });
+  if (parsed.data.upi !== undefined) rows.push({ key: "staff_upi_id", value: parsed.data.upi });
+  if (!rows.length) return { ok: true, message: "Nothing to save" };
+  const { error } = await supabase.from("app_settings").upsert(rows, { onConflict: "key" });
+  if (error) return { ok: false, message: friendly(error.message) };
+  refresh();
+  return { ok: true, message: parsed.data.qr === null ? "QR removed" : "Saved" };
+}

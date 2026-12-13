@@ -19,7 +19,9 @@ type IconName =
   | "settings"
   | "menu"
   | "close"
-  | "logout";
+  | "logout"
+  | "book"
+  | "globe";
 
 const PATHS: Record<IconName, string> = {
   dashboard: "M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6v-9h-6v9Zm0-16v5h6V4h-6Z",
@@ -37,6 +39,9 @@ const PATHS: Record<IconName, string> = {
   menu: "M3 6h18v2H3V6Zm0 5h18v2H3v-2Zm0 5h18v2H3v-2Z",
   close: "m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4 6.4 5Z",
   logout: "M10 3h9v18h-9v-2h7V5h-7V3Zm1.6 5 1.4 1.4-1.6 1.6H3v2h8.4l-1.6 1.6L11.2 16l4-4-3.6-4Z",
+  globe:
+    "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.9 6h-2.9a15 15 0 0 0-1.3-3.6A8 8 0 0 1 18.9 8ZM12 4c.8 1.1 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.9 1.9-4ZM4.3 14a8 8 0 0 1 0-4h3.3a16 16 0 0 0 0 4H4.3Zm.8 2h2.9c.3 1.3.8 2.5 1.3 3.6A8 8 0 0 1 5.1 16ZM8 8H5.1a8 8 0 0 1 4.2-3.6C8.8 5.5 8.3 6.7 8 8Zm4 12c-.8-1.1-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.9-1.9 4Zm2.3-6H9.7a14 14 0 0 1 0-4h4.6a14 14 0 0 1 0 4Zm.4 5.6c.5-1.1 1-2.3 1.3-3.6h2.9a8 8 0 0 1-4.2 3.6Zm1.7-5.6a16 16 0 0 0 0-4h3.3a8 8 0 0 1 0 4h-3.3Z",
+  book: "M6 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 2v14h2V5H6Zm4 0v14h7V5h-7Zm1.5 2h4v2h-4V7Z",
 };
 
 export function Icon({ name, className = "size-5" }: { name: IconName; className?: string }) {
@@ -63,6 +68,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { href: "/orders", label: "Orders", icon: "orders" },
       { href: "/orders/new", label: "Add order", icon: "plus" },
       { href: "/dispatch", label: "Dispatch", icon: "truck" },
+      { href: "/website", label: "Website orders", icon: "globe" },
       { href: "/cod", label: "COD remittance", icon: "cod" },
     ],
   },
@@ -87,6 +93,36 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
   },
 ];
 
+/** The ebook business: its own pages, numbers kept apart from the shop. */
+const DIGITAL_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: "Overview",
+    items: [{ href: "/digital", label: "Dashboard", icon: "dashboard" }],
+  },
+  {
+    title: "Sales",
+    items: [
+      { href: "/digital/sales", label: "Sales", icon: "orders" },
+      { href: "/digital/products", label: "Ebooks", icon: "book" },
+    ],
+  },
+  {
+    title: "Money",
+    items: [
+      { href: "/digital/ads", label: "Ad wallet", icon: "ads" },
+      { href: "/digital/money", label: "Payouts & costs", icon: "expenses" },
+    ],
+  },
+];
+
+const DIGITAL_TABS: { href?: string; label: string; icon: IconName; big?: boolean }[] = [
+  { href: "/digital", label: "Home", icon: "dashboard" },
+  { href: "/digital/sales", label: "Sales", icon: "orders" },
+  { href: "/digital/sales#add", label: "Sale", icon: "plus", big: true },
+  { href: "/digital/ads", label: "Ads", icon: "ads" },
+  { label: "More", icon: "menu" },
+];
+
 const TABS: { href?: string; label: string; icon: IconName; big?: boolean }[] = [
   { href: "/", label: "Home", icon: "dashboard" },
   { href: "/orders", label: "Orders", icon: "orders" },
@@ -97,6 +133,8 @@ const TABS: { href?: string; label: string; icon: IconName; big?: boolean }[] = 
 
 function isActive(pathname: string, href: string) {
   if (href === "/") return pathname === "/";
+  if (href === "/digital") return pathname === "/digital";
+  if (href.includes("#")) return false;
   if (href === "/orders") return pathname === "/orders" || /^\/orders\/(?!new)/.test(pathname);
   return pathname === href || pathname.startsWith(href + "/");
 }
@@ -104,16 +142,19 @@ function isActive(pathname: string, href: string) {
 export function Sidebar({ logoutAction }: { logoutAction: () => Promise<void> }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const digital = pathname === "/digital" || pathname.startsWith("/digital/");
+  const groups = digital ? DIGITAL_GROUPS : GROUPS;
+  const tabs = digital ? DIGITAL_TABS : TABS;
 
   const nav = (
     <nav className="flex h-full flex-col">
       <div className="flex items-center justify-between px-5 py-5">
-        <Link href="/" onClick={() => setOpen(false)} className="flex items-center gap-2.5">
+        <Link href={digital ? "/digital" : "/"} onClick={() => setOpen(false)} className="flex items-center gap-2.5">
           <span className="grid size-8 place-items-center rounded-lg bg-emerald-500 text-sm font-bold text-emerald-950">
             K
           </span>
           <span className="font-semibold tracking-tight text-white">
-            Kartzo <span className="font-normal text-stone-400">Manager</span>
+            Kartzo <span className="font-normal text-stone-400">{digital ? "Digital" : "Manager"}</span>
           </span>
         </Link>
         <button
@@ -125,8 +166,27 @@ export function Sidebar({ logoutAction }: { logoutAction: () => Promise<void> })
         </button>
       </div>
 
+      {/* which business */}
+      <div className="mx-3 mb-4 grid grid-cols-2 gap-1 rounded-xl bg-white/5 p-1">
+        {(
+          [
+            ["/", "Kartzo", !digital],
+            ["/digital", "Digital", digital],
+          ] as const
+        ).map(([href, text, on]) => (
+          <Link
+            key={href}
+            href={href}
+            onClick={() => setOpen(false)}
+            className={`rounded-lg py-1.5 text-center text-sm font-semibold transition ${on ? "bg-emerald-500 text-emerald-950" : "text-stone-400 hover:text-white"}`}
+          >
+            {text}
+          </Link>
+        ))}
+      </div>
+
       <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4">
-        {GROUPS.map((g) => (
+        {groups.map((g) => (
           <div key={g.title}>
             <div className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
               {g.title}
@@ -176,8 +236,14 @@ export function Sidebar({ logoutAction }: { logoutAction: () => Promise<void> })
           <Icon name="menu" />
         </button>
         <span className="font-semibold tracking-tight">
-          Kartzo <span className="font-normal text-stone-500">Manager</span>
+          Kartzo <span className="font-normal text-stone-500">{digital ? "Digital" : "Manager"}</span>
         </span>
+        <Link
+          href={digital ? "/" : "/digital"}
+          className="ml-auto rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-700 ring-1 ring-stone-200"
+        >
+          Switch to {digital ? "Kartzo" : "Digital"}
+        </Link>
       </header>
 
       {/* Mobile drawer */}
@@ -198,7 +264,7 @@ export function Sidebar({ logoutAction }: { logoutAction: () => Promise<void> })
         aria-label="Quick menu"
       >
         <ul className="grid grid-cols-5">
-          {TABS.map((t) => {
+          {tabs.map((t) => {
             const active = t.href ? isActive(pathname, t.href) : open;
             const body = (
               <>

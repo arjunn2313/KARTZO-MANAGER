@@ -23,6 +23,12 @@ export default function DashboardPage({ searchParams }: { searchParams: Promise<
           + Add orders
         </Link>
       </div>
+      <Suspense fallback={null}>
+        <SalaryReminder />
+      </Suspense>
+      <Suspense fallback={null}>
+        <WebsiteWaiting />
+      </Suspense>
       <Suspense fallback={<DashboardSkeleton />}>
         <Dashboard searchParams={searchParams} />
       </Suspense>
@@ -49,6 +55,18 @@ function ranges(today: string) {
   ];
 }
 
+/** Fetches every row of a query in pages of 1000 (Supabase's per-request limit). */
+async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+  const rows: T[] = [];
+  for (let i = 0; i < 200; i++) {
+    const { data, error } = await page(i * 1000, i * 1000 + 999);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return { data: rows, error: null };
+}
+
 const ORDER_COLS =
   "order_date, status, order_value, profit, items_cost, shipping_cost, cod_fee, payment_mode, cod_balance, items:order_items(product_id, qty)";
 
@@ -58,12 +76,18 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Search> }) {
   const presets = ranges(today);
   const isDate = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
-  let key = one(sp.range) ?? "30d";
+  // no ?range= in the link means a picked day or From–To dates (before, this always fell back to
+  // "Last 30 days", so picked dates were ignored)
+  let key = one(sp.range) ?? "";
   let from: string;
   let to: string;
   const preset = presets.find((p) => p.key === key);
   if (preset) {
     ({ from, to } = preset);
+  } else if (isDate(one(sp.day))) {
+    // one day picked from the "Pick a day" control
+    key = "day";
+    from = to = [one(sp.day)!, today].sort()[0];
   } else if (isDate(one(sp.from)) && isDate(one(sp.to))) {
     key = "custom";
     from = one(sp.from)!;
@@ -83,12 +107,13 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Search> }) {
 
   const supabase = await createClient();
   const [ordersRes, inputsRes, productsRes, stockRes, waitingRes, transitRes, costsRes] = await Promise.all([
-    supabase.from("orders").select(ORDER_COLS).gte("order_date", fetchFrom).lte("order_date", to).limit(20000),
+    // paged: Supabase sends at most 1000 rows per request, so long ranges were cut short before
+    allRows((a, b) => supabase.from("orders").select(ORDER_COLS).gte("order_date", fetchFrom).lte("order_date", to).order("order_date").order("id").range(a, b)),
     supabase.from("daily_inputs").select("*").gte("date", fetchFrom).lte("date", to),
     supabase.from("products").select("id, name, low_stock_alert, active").order("name", { ascending: false }),
     supabase.from("product_stock").select("product_id, stock_added, sold, pending"),
     supabase.from("orders").select("id", { count: "exact", head: true }).eq("status", "new").lt("order_date", today),
-    supabase.from("orders").select("cod_balance").eq("status", "dispatched").eq("payment_mode", "cod").limit(20000),
+    allRows((a, b) => supabase.from("orders").select("id, cod_balance").eq("status", "dispatched").eq("payment_mode", "cod").order("id").range(a, b)),
     supabase
       .from("cash_entries")
       .select("date, amount, category:expense_categories!inner(kind)")
@@ -170,8 +195,69 @@ async function Dashboard({ searchParams }: { searchParams: Promise<Search> }) {
 
   return (
     <div className="space-y-5">
-      <RangeBar presets={presets.map(({ key, label }) => ({ key, label }))} current={{ key, from, to }} />
+      <RangeBar presets={presets.map(({ key, label }) => ({ key, label }))} current={{ key, from, to, today }} />
       <DashboardView data={data} />
     </div>
+  );
+}
+
+/** Website (Shopify) orders that couldn't be added by themselves: wrong phone / pincode or a new product. */
+async function WebsiteWaiting() {
+  const supabase = await createClient();
+  const { count, error } = await supabase.from("shopify_orders").select("shopify_id", { count: "exact", head: true }).eq("status", "needs_fix");
+  if (error || !count) return null;
+  return (
+    <Link
+      href="/website"
+      className="mb-5 flex items-center gap-3 rounded-2xl bg-sky-50 px-4 py-3 text-sm text-sky-950 ring-1 ring-sky-300 hover:bg-sky-100"
+    >
+      <span className="text-xl" aria-hidden>
+        🛒
+      </span>
+      <span className="min-w-0 flex-1">
+        <b>
+          {count} website order{count === 1 ? "" : "s"}
+        </b>{" "}
+        waiting for you: a product to match or a phone / pincode to fix.
+      </span>
+      <span className="shrink-0 font-semibold text-sky-800">Fix now →</span>
+    </Link>
+  );
+}
+
+/** Fridays (and Saturdays): reminder to pay last week's staff salary (weeks run Sunday → Saturday). */
+async function SalaryReminder() {
+  const today = await requestToday();
+  const dow = new Date(today + "T00:00:00Z").getUTCDay();
+  if (dow !== 5 && dow !== 6) return null;
+  const lastStart = shiftDays(today, -dow - 7);
+  const lastEnd = shiftDays(lastStart, 6);
+  const supabase = await createClient();
+  const [{ data }, name] = await Promise.all([
+    supabase.from("daily_inputs").select("staff_amount, staff_bonus, staff_paid, staff_paid_amount").gte("date", lastStart).lte("date", lastEnd),
+    supabase.from("app_settings").select("value").eq("key", "staff_name").maybeSingle(),
+  ]);
+  const due = (data ?? []).reduce((s, d) => {
+    const pay = (d.staff_amount ?? 0) + (d.staff_bonus ?? 0);
+    return s + (!d.staff_paid ? pay : d.staff_paid_amount == null ? 0 : Math.max(0, pay - d.staff_paid_amount));
+  }, 0);
+  if (due <= 0) return null;
+  const fmt = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  return (
+    <Link
+      href="/staff"
+      className="mb-5 flex items-center gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-950 ring-1 ring-amber-300 hover:bg-amber-100"
+    >
+      <span className="text-xl" aria-hidden>
+        ⏰
+      </span>
+      <span className="min-w-0 flex-1">
+        <b>
+          {dow === 5 ? "It's Friday: pay" : "Still to pay:"} {name.data?.value || "staff"} ₹{due.toLocaleString("en-IN")}
+        </b>{" "}
+        for last week ({fmt(lastStart)} – {fmt(lastEnd)}).
+      </span>
+      <span className="shrink-0 font-semibold text-amber-800">Pay now →</span>
+    </Link>
   );
 }

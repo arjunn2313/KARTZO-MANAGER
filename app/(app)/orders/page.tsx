@@ -86,22 +86,19 @@ async function Orders({ searchParams }: { searchParams: Promise<Search> }) {
 
   const supabase = await createClient();
 
-  // Product filter: orders that contain this product anywhere in their product list
-  let productOrderIds: string[] | null = null;
-  if (product) {
-    const { data } = await supabase.from("order_items").select("order_id").eq("product_id", product).limit(20000);
-    productOrderIds = [...new Set((data ?? []).map((r) => r.order_id as string))];
-    if (!productOrderIds.length) productOrderIds = ["00000000-0000-0000-0000-000000000000"];
-  }
+  // Product filter: orders that contain this product anywhere in their product list.
+  // Done as a join inside the same request (pf = only used for filtering), instead of first
+  // fetching every matching order id: thousands of ids made the request too long and it failed.
+  const productJoin = product ? ", pf:order_items!inner(product_id)" : "";
 
   // Filters shared by the list and the totals (status is applied separately so tab counts stay visible)
   function base(columns: string, opts?: { count?: "exact" }) {
-    let qy = supabase.from("orders").select(columns, opts);
+    let qy = supabase.from("orders").select(columns + productJoin, opts);
     if (from) qy = qy.gte("order_date", from);
     if (to) qy = qy.lte("order_date", to);
     if (payment === "paid" || payment === "cod") qy = qy.eq("payment_mode", payment);
     if (payment === "replacement") qy = qy.eq("order_type", "replacement");
-    if (productOrderIds) qy = qy.in("id", productOrderIds);
+    if (product) qy = qy.eq("pf.product_id", product);
     if (courier) qy = qy.eq("courier_id", courier);
     if (q) {
       const like = `%${q}%`;

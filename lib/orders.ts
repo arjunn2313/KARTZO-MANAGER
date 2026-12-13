@@ -50,7 +50,7 @@ export type OrderRow = {
   courier_id: string | null;
   items_cost?: number;
   /** who took the order: staff (counts for staff pay) or the owner */
-  taken_by?: "staff" | "owner";
+  taken_by?: "staff" | "owner" | "website";
   items?: { product_id: string; qty: number; unit_cost: number; unit_price: number; product: { name: string } | null }[];
   product: { name: string } | null;
   courier: { name: string } | null;

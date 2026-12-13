@@ -161,6 +161,7 @@ export function OrdersTable({
                             <div className="font-medium text-stone-900">
                               {o.order_code}
                               {o.taken_by === "owner" && <ByMe />}
+                              {o.taken_by === "website" && <Web />}
                             </div>
                             <div className="text-xs text-stone-500">{dmy(o.order_date)}</div>
                           </button>
@@ -233,7 +234,7 @@ export function OrdersTable({
                       </div>
                       <div className="mt-0.5 text-xs text-stone-500">
                         {o.order_code}
-                        {o.taken_by === "owner" && <ByMe />} · {dmy(o.order_date)} · {o.phone}
+                        {o.taken_by === "owner" && <ByMe />}{o.taken_by === "website" && <Web />} · {dmy(o.order_date)} · {o.phone}
                       </div>
                       <div className="mt-1 text-sm text-stone-700">
                         {orderItemsLabel(o)}
@@ -276,6 +277,14 @@ export function OrdersTable({
               className="rounded-lg px-3 py-1.5 text-sm font-medium text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50"
             >
               Print labels
+            </a>
+            <a
+              href={`/bill?ids=${visibleSelected.map((o) => o.id).join(",")}`}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50"
+            >
+              Bill{visibleSelected.length === 1 ? "" : "s"}
             </a>
             <BulkButton
               disabled={pending}
@@ -970,6 +979,14 @@ function TrackingDialog({
 }
 
 /** Small tag for orders you took yourself (they don't count for staff pay). */
+function Web() {
+  return (
+    <span className="ml-1.5 rounded bg-sky-100 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-sky-700" title="Came from your Shopify website: not counted in staff pay">
+      WEBSITE
+    </span>
+  );
+}
+
 function ByMe() {
   return (
     <span className="ml-1.5 rounded bg-stone-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-stone-600" title="Taken by you: not counted in staff pay">

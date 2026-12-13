@@ -57,7 +57,7 @@ async function takenCodes(supabase: Supabase, codes: string[], exceptId?: string
   return (data ?? []).map((r) => r.order_code as string);
 }
 
-const takenBy = z.enum(["staff", "owner"]).optional().default("staff");
+const takenBy = z.enum(["staff", "owner", "website"]).optional().default("staff");
 
 function friendly(message: string): { message: string; field?: string } {
   if (message.includes("taken_by")) return { message: "Run DATABASE-UPDATE-13.sql in Supabase first" };
@@ -539,55 +539,78 @@ export async function setTakenBy(ids: string[], who: "staff" | "owner"): Promise
 
 /* ---------------- Smart order form (same form as the staff link) ---------------- */
 
+type CourierRow = { default_shipping_cost: number; shipping_cost_outside: number | null; default_rto_charge: number; cod_fee_slabs: unknown };
+
+/** Turns smart-form orders into create_orders rows (prices and costs from the product list, shipping from the courier). */
+async function quickPayload(supabase: Supabase, list: QuickOrderInput[]) {
+  const orders = [];
+  for (const [i, raw] of list.entries()) {
+    const parsed = quickOrderSchema.safeParse(raw);
+    const tag = list.length > 1 ? `Order ${i + 1}: ` : "";
+    if (!parsed.success) throw new Error(tag + (parsed.error.issues[0]?.message ?? "Check the order"));
+    const o = parsed.data;
+    if (!lookupPincode(o.pincode)) throw new Error(`${tag}pincode ${o.pincode} doesn't exist`);
+    if (!o.courier_id) throw new Error(`${tag}choose a courier`);
+    orders.push(o);
+  }
+  const courierIds = [...new Set(orders.map((o) => o.courier_id!))];
+  const { data: cs, error } = await supabase
+    .from("couriers")
+    .select("id, default_shipping_cost, shipping_cost_outside, default_rto_charge, cod_fee_slabs")
+    .in("id", courierIds);
+  if (error) throw new Error(error.message);
+  const rates = new Map((cs as (CourierRow & { id: string })[]).map((c) => [c.id, { ...c, cod_fee_slabs: parseSlabs(c.cod_fee_slabs) }]));
+
+  const today = todayIST();
+  const payload = [];
+  for (const o of orders) {
+    const r = rates.get(o.courier_id!);
+    if (!r) throw new Error("Courier not found");
+    const replacement = o.order_type === "replacement";
+    const mode = replacement ? "paid" : o.payment_mode;
+    const value = replacement ? 0 : o.order_value;
+    const advance = replacement ? 0 : mode === "paid" ? value : o.advance_paid;
+    const items = (await priceItems(supabase, o.items, mode)).map((i) => (replacement ? { ...i, unit_price: 0 } : i));
+    payload.push({
+      order_date: today,
+      customer_name: o.customer_name.toUpperCase(),
+      phone: o.phone,
+      address: o.address.toUpperCase(),
+      pincode: o.pincode,
+      order_type: o.order_type,
+      payment_mode: mode,
+      order_value: value,
+      advance_paid: advance,
+      courier_id: o.courier_id,
+      shipping_cost: shippingFor(r, o.pincode),
+      rto_charge: r.default_rto_charge,
+      cod_fee: mode === "cod" ? codFeeFor(r.cod_fee_slabs, value - advance) : 0,
+      status: "new",
+      notes: o.notes || null,
+      taken_by: o.taken_by ?? "owner",
+      items,
+    });
+  }
+  return payload;
+}
+
 /** Saves one order from the smart order form, by you (or for your staff). */
 export async function createQuickOrder(input: QuickOrderInput): Promise<QuickOrderResult> {
+  const r = await createQuickOrders([input]);
+  return r.ok ? { ok: true, code: r.codes[0] } : r;
+}
+
+/** Saves several smart-form orders at once (all or nothing). */
+export async function createQuickOrders(inputs: QuickOrderInput[]): Promise<{ ok: true; codes: string[] } | { ok: false; message: string }> {
   const supabase = await requireUser();
-  const parsed = quickOrderSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Check the order" };
-  const o = parsed.data;
-  if (!lookupPincode(o.pincode)) return { ok: false, message: "This pincode doesn't exist. Ask the customer again." };
-  if (!o.courier_id) return { ok: false, message: "Choose a courier" };
-
-  const { data: courier, error: cErr } = await supabase
-    .from("couriers")
-    .select("default_shipping_cost, shipping_cost_outside, default_rto_charge, cod_fee_slabs")
-    .eq("id", o.courier_id)
-    .single();
-  if (cErr) return { ok: false, message: cErr.message };
-  const rates = { ...courier, cod_fee_slabs: parseSlabs(courier.cod_fee_slabs) };
-
-  const replacement = o.order_type === "replacement";
-  const mode = replacement ? "paid" : o.payment_mode;
-  const value = replacement ? 0 : o.order_value;
-  const advance = replacement ? 0 : mode === "paid" ? value : o.advance_paid;
+  if (!inputs.length) return { ok: false, message: "Nothing to save" };
+  if (inputs.length > 200) return { ok: false, message: "Save at most 200 orders at a time" };
   try {
-    const items = (await priceItems(supabase, o.items, mode)).map((i) => (replacement ? { ...i, unit_price: 0 } : i));
-    const { data, error } = await supabase.rpc("create_orders", {
-      payload: [
-        {
-          order_date: todayIST(),
-          customer_name: o.customer_name.toUpperCase(),
-          phone: o.phone,
-          address: o.address.toUpperCase(),
-          pincode: o.pincode,
-          order_type: o.order_type,
-          payment_mode: mode,
-          order_value: value,
-          advance_paid: advance,
-          courier_id: o.courier_id,
-          shipping_cost: shippingFor(rates, o.pincode),
-          rto_charge: rates.default_rto_charge,
-          cod_fee: mode === "cod" ? codFeeFor(rates.cod_fee_slabs, value - advance) : 0,
-          status: "new",
-          notes: o.notes || null,
-          taken_by: o.taken_by ?? "owner",
-          items,
-        },
-      ],
-    });
+    const payload = await quickPayload(supabase, inputs);
+    const { data, error } = await supabase.rpc("create_orders", { payload });
     if (error) return { ok: false, message: friendly(error.message).message };
     refresh();
-    return { ok: true, code: (data as string[])[0] };
+    return { ok: true, codes: data as string[] };
   } catch (e) {
     return { ok: false, message: (e as Error).message };
   }

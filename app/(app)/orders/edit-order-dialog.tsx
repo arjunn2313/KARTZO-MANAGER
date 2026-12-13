@@ -55,7 +55,7 @@ export function EditOrderDialog({
     cod_fee: o.cod_fee,
     tracking_id: o.tracking_id ?? "",
     notes: o.notes ?? "",
-    taken_by: (o.taken_by ?? "staff") as "staff" | "owner",
+    taken_by: (o.taken_by ?? "staff") as "staff" | "owner" | "website",
   });
   const [items, setItems] = useState<EditItem[]>(
     o.items?.length
@@ -289,9 +289,10 @@ export function EditOrderDialog({
                 <input value={f.notes} onChange={(e) => set("notes", e.target.value)} className={input} />
               </Field>
               <Field label="Order taken by" hint={f.taken_by === "staff" ? "Counts for staff pay once dispatched" : "Not counted in staff pay"}>
-                <select value={f.taken_by} onChange={(e) => set("taken_by", e.target.value as "staff" | "owner")} className={input}>
+                <select value={f.taken_by} onChange={(e) => set("taken_by", e.target.value as "staff" | "owner" | "website")} className={input}>
                   <option value="staff">Staff</option>
                   <option value="owner">Me</option>
+                  <option value="website">Website</option>
                 </select>
               </Field>
             </div>

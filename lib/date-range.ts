@@ -22,7 +22,8 @@ export function resolveRange(sp: Record<string, string | string[] | undefined>, 
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const isDate = (v?: string) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const presets = rangePresets(today);
-  let key = one(sp.range) ?? defaultKey;
+  // no ?range= means picked From–To dates; falling back to the default here made picked dates do nothing
+  let key = one(sp.range) ?? "";
   let from: string;
   let to: string;
   const preset = presets.find((p) => p.key === key);

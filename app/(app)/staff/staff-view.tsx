@@ -6,6 +6,7 @@ import { CHART, rs, shortDate } from "@/components/charts/chart-utils";
 import { WeekChart } from "@/components/charts/week-chart";
 import { saveStaffDay, setStaffPay, setWeekPaid, type Result } from "./actions";
 import { ReceiptDialog, type Business } from "./receipt";
+import { PayCard } from "./pay-card";
 import { StaffLink } from "./staff-link";
 
 export type StaffDay = {
@@ -92,6 +93,7 @@ export function StaffView({
   business,
   pay,
   linkToken,
+  payInfo,
 }: {
   weeks: Week[];
   today: string;
@@ -99,6 +101,7 @@ export function StaffView({
   business: Business;
   pay: PaySettings;
   linkToken?: string;
+  payInfo?: { qr: string; upi: string };
 }) {
   const [open, setOpen] = useState<string | null>(weeks[0]?.start ?? null);
   const [receipt, setReceipt] = useState<Week | null>(null);
@@ -141,6 +144,16 @@ export function StaffView({
           Both are included in net profit.
         </p>
       </div>
+
+      <PayCard
+        staffName={business.staffName || "Staff"}
+        qr={payInfo?.qr ?? ""}
+        upi={payInfo?.upi ?? ""}
+        today={today}
+        lastWeek={weeks[1] ? { start: weeks[1].start, end: weeks[1].end, due: infos[1].unpaid } : null}
+        olderDue={infos.slice(2).reduce((s, i) => s + i.unpaid, 0)}
+        onToast={showToast}
+      />
 
       <PayRule
         pay={pay}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { buildAddress, itemref, postbulkBlock, withoutDistrict } from "@/lib/address";
 import { copyText } from "@/lib/dispatch";
+import { isKeralaPin } from "@/lib/shipping";
 import { lookupPin, smartFillMessage, type PinResult } from "@/lib/address-actions";
 import type { PhoneOrder, QuickCourier, QuickOrderInput, QuickOrderResult, QuickProduct } from "@/lib/quick-order";
 
@@ -30,6 +31,7 @@ export function QuickOrderForm({
   back,
   takenBy,
   floatingSave = true,
+  bills = false,
 }: {
   products: QuickProduct[];
   couriers: QuickCourier[];
@@ -41,6 +43,8 @@ export function QuickOrderForm({
   takenBy?: { staffName: string };
   /** save bar fixed at the bottom of the screen (staff link). Off inside the app, which has its own bottom bar. */
   floatingSave?: boolean;
+  /** show a "Bill" button after saving (your app only: the bill page needs a login) */
+  bills?: boolean;
 }) {
   const [paste, setPaste] = useState("");
   const [name, setName] = useState("");
@@ -54,6 +58,9 @@ export function QuickOrderForm({
   const [qty, setQty] = useState<Record<string, number>>({});
   const [mode, setMode] = useState<"cod" | "paid">("cod");
   const [offer, setOffer] = useState("");
+  // prepaid usually gets the discount price; a far delivery can be charged the full (COD) price and/or extra shipping
+  const [price, setPrice] = useState<"discount" | "full">("discount");
+  const [extra, setExtra] = useState("");
   const [advance, setAdvance] = useState("");
   const [notes, setNotes] = useState("");
   const [kind, setKind] = useState<"normal" | "replacement">("normal");
@@ -120,9 +127,14 @@ export function QuickOrderForm({
   /* ---------- derived ---------- */
   const info = pin && pin !== "loading" ? pin.info : null;
   const chosen = products.filter((p) => (qty[p.id] ?? 0) > 0).map((p) => ({ ...p, qty: qty[p.id] }));
-  const list = chosen.reduce((s, p) => s + (mode === "paid" ? p.price_paid : p.price_cod) * p.qty, 0);
+  const list = chosen.reduce((s, p) => s + (mode === "paid" && price === "discount" ? p.price_paid : p.price_cod) * p.qty, 0);
+  const fullList = chosen.reduce((s, p) => s + p.price_cod * p.qty, 0);
+  const discountList = chosen.reduce((s, p) => s + p.price_paid * p.qty, 0);
   const repl = kind === "replacement";
-  const value = repl ? 0 : offer === "" ? list : Number(offer);
+  const extraN = repl ? 0 : Number(extra) || 0;
+  const base = offer === "" ? list : Number(offer);
+  const value = repl ? 0 : base + extraN;
+  const far = !!info && !isKeralaPin(pincode);
   const adv = repl ? 0 : mode === "cod" ? Number(advance) || 0 : value;
   const codAmount = !repl && mode === "cod" ? Math.max(0, value - adv) : 0;
   const courier = couriers.find((c) => c.id === courierId);
@@ -161,7 +173,13 @@ export function QuickOrderForm({
         payment_mode: repl ? "paid" : mode,
         order_value: value,
         advance_paid: repl ? 0 : mode === "cod" ? adv : value,
-        notes,
+        notes: [
+          extraN > 0 ? `Extra shipping ${rs(extraN)}` : "",
+          !repl && mode === "paid" && price === "full" ? "Prepaid at full price" : "",
+          notes.trim(),
+        ]
+          .filter(Boolean)
+          .join(" · "),
         courier_id: courierId,
         taken_by: takenBy ? who : undefined,
         items: chosen.map((p) => ({ product_id: p.id, qty: p.qty })),
@@ -170,8 +188,8 @@ export function QuickOrderForm({
       const pay = repl
         ? "Free replacement — nothing to pay"
         : mode === "cod"
-          ? `${rs(codAmount)} — pay when the parcel arrives${adv ? ` (${rs(adv)} advance received)` : ""}`
-          : `${rs(value)} — paid ✓`;
+          ? `${rs(codAmount)} — pay when the parcel arrives${extraN ? ` (includes ${rs(extraN)} shipping)` : ""}${adv ? ` (${rs(adv)} advance received)` : ""}`
+          : `${rs(value)}${extraN ? ` (includes ${rs(extraN)} shipping)` : ""} — paid ✓`;
       const confirm = [
         `Hi ${titleCase(name.trim())} 🙏`,
         `Thank you for ordering from ${business}. Please check your order details:`,
@@ -199,13 +217,13 @@ export function QuickOrderForm({
     setPo("");
     setPin(undefined);
     setPhoneOrders([]);
-    setQty({});
-    setMode("cod");
-    setOffer("");
+    // product, quantity, payment, offer price, courier, order type and "taken by" stay as they were,
+    // so a run of the same product only needs the customer each time
     setAdvance("");
     setNotes("");
-    setKind("normal");
-    setCourierId(couriers[0]?.id ?? null);
+    setPrice("discount");
+    setExtra("");
+    setFill(null);
     setError(null);
     setSaved(null);
     window.scrollTo({ top: 0 });
@@ -218,7 +236,7 @@ export function QuickOrderForm({
   ) : null;
 
   /* ---------- after saving ---------- */
-  if (saved) return <SavedView saved={saved} back={backLink} onNew={reset} />;
+  if (saved) return <SavedView saved={saved} back={backLink} onNew={reset} bills={bills} />;
 
   /* ---------- form ---------- */
   return (
@@ -445,9 +463,40 @@ export function QuickOrderForm({
             </button>
           ))}
         </div>
+        {mode === "paid" && chosen.length > 0 && (
+          <div className="mt-3">
+            <label className={label}>Prepaid price</label>
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+              {(
+                [
+                  ["discount", `Discount ${rs(discountList)}`],
+                  ["full", `Full price ${rs(fullList)}`],
+                ] as const
+              ).map(([k, text]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setPrice(k);
+                    setOffer("");
+                  }}
+                  className={`rounded-lg py-1.5 text-sm font-semibold ${price === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"}`}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {far && (
+          <Note tone="warn">
+            Far delivery: {pincode} is in {info?.district}, {info?.state}.{" "}
+            {mode === "paid" && price === "discount" ? "Charge the full price or add extra shipping?" : "Add extra shipping?"}
+          </Note>
+        )}
         <div className="mt-3 grid grid-cols-2 gap-3">
           <div>
-            <label className={label}>Amount {chosen.length > 1 || offer !== "" ? `(normal ${rs(list)})` : ""}</label>
+            <label className={label}>Price {chosen.length > 1 || offer !== "" ? `(normal ${rs(list)})` : ""}</label>
             <div className="relative">
               <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-stone-400">₹</span>
               <input
@@ -460,10 +509,29 @@ export function QuickOrderForm({
                 className={`${field} pl-8 font-semibold`}
               />
             </div>
-            {offer !== "" && value < list && <Note tone="good">Offer: {rs(list - value)} off</Note>}
+            {offer !== "" && base < list && <Note tone="good">Offer: {rs(list - base)} off</Note>}
+          </div>
+          <div>
+            <label className={label}>Extra shipping (optional)</label>
+            <div className="relative">
+              <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-stone-400">+₹</span>
+              <input value={extra} onChange={(e) => setExtra(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="0" className={`${field} pl-10`} />
+            </div>
+            <div className="mt-1.5 flex gap-1">
+              {[30, 50, 100].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setExtra(extraN === n ? "" : String(n))}
+                  className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${extraN === n ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200"}`}
+                >
+                  +{n}
+                </button>
+              ))}
+            </div>
           </div>
           {mode === "cod" && (
-            <div>
+            <div className="col-span-2">
               <label className={label}>Advance paid (optional)</label>
               <div className="relative">
                 <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-stone-400">₹</span>
@@ -473,6 +541,11 @@ export function QuickOrderForm({
           )}
         </div>
         <div className="mt-3 rounded-xl bg-stone-50 px-3 py-2.5 text-sm ring-1 ring-stone-200">
+          {extraN > 0 && (
+            <div className="mb-0.5 text-xs text-stone-500">
+              {rs(base)} + {rs(extraN)} shipping = {rs(value)}
+            </div>
+          )}
           {mode === "cod" ? (
             <>
               Customer pays <b>{rs(codAmount)}</b> when the parcel arrives
@@ -480,7 +553,7 @@ export function QuickOrderForm({
             </>
           ) : (
             <>
-              Prepaid: <b>{rs(value)}</b> received
+              Prepaid: <b>{rs(value)}</b> received{price === "full" ? " (full price)" : ""}
             </>
           )}
         </div>
@@ -527,7 +600,7 @@ export function QuickOrderForm({
   );
 }
 
-function SavedView({ saved, back, onNew }: { saved: Saved; back: React.ReactNode; onNew: () => void }) {
+function SavedView({ saved, back, onNew, bills }: { saved: Saved; back: React.ReactNode; onNew: () => void; bills: boolean }) {
   const [copied, setCopied] = useState<string | null>(null);
   async function copy(what: string, text: string) {
     if (await copyText(text)) {
@@ -560,11 +633,21 @@ function SavedView({ saved, back, onNew }: { saved: Saved; back: React.ReactNode
           {copied === "msg" ? "Copied ✓" : "Copy message"}
         </button>
       </div>
+      {bills && (
+        <a
+          href={`/bill?codes=${saved.code}`}
+          target="_blank"
+          rel="noreferrer"
+          className="block w-full rounded-xl bg-white py-2.5 text-center text-sm font-semibold text-stone-800 ring-1 ring-stone-300"
+        >
+          Bill for the customer →
+        </a>
+      )}
 
       <pre className="overflow-x-auto rounded-xl bg-stone-900 p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-stone-100">{saved.block}</pre>
 
       <button type="button" onClick={onNew} className="w-full rounded-xl bg-stone-900 py-3 text-base font-semibold text-white">
-        + New order
+        + Next order (same product &amp; settings)
       </button>
     </div>
   );
